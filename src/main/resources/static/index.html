@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Quản lý thư viện</title>
+  <style>
+    :root { color-scheme: light; --ink:#17251f; --muted:#68776f; --green:#176b4d; --line:#dce5df; --paper:#fff; --bg:#f3f7f4; }
+    * { box-sizing:border-box } body { margin:0; font:15px/1.5 system-ui,Segoe UI,sans-serif; color:var(--ink); background:var(--bg) }
+    header { background:#123e30; color:white; padding:25px max(22px,calc((100% - 1050px)/2)) }
+    header h1 { margin:0; font-size:25px } header p { margin:5px 0 0; opacity:.8 }
+    main { max-width:1050px; margin:25px auto; padding:0 18px }
+    .grid { display:grid; grid-template-columns: minmax(280px, .8fr) minmax(400px, 1.5fr); gap:18px; align-items:start }
+    section { background:var(--paper); border:1px solid var(--line); border-radius:12px; padding:20px; margin-bottom:18px; box-shadow:0 3px 12px #19392b0a }
+    h2 { margin:0 0 15px; font-size:18px } h3 { margin:18px 0 9px; font-size:15px }
+    label { display:block; font-size:13px; color:var(--muted); margin:10px 0 5px }
+    input,select { width:100%; border:1px solid #cad7ce; border-radius:7px; padding:10px; font:inherit; background:white; color:var(--ink) }
+    button { border:0; border-radius:7px; padding:9px 13px; background:var(--green); color:white; font:inherit; cursor:pointer }
+    button:hover { filter:brightness(.93) } button.secondary { color:var(--green); background:#e8f2ed } button.danger { color:#a12a2a; background:#fcecec }
+    .actions { display:flex; gap:8px; margin-top:14px; flex-wrap:wrap } .inline { display:flex; gap:8px; align-items:end } .inline label { flex:1 }
+    .status { min-height:24px; color:var(--green); font-size:14px; margin:0 0 12px } .status.error { color:#b42318 }
+    .table-wrap { overflow:auto } table { border-collapse:collapse; width:100%; min-width:520px } th,td { padding:10px 8px; text-align:left; border-bottom:1px solid var(--line); vertical-align:middle }
+    th { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.04em } td .actions { margin:0 }
+    .empty { color:var(--muted); padding:18px 0 } .hint { color:var(--muted); font-size:13px }
+    @media(max-width:760px) { .grid { grid-template-columns:1fr } main { margin-top:16px } }
+  </style>
+</head>
+<body>
+  <header><h1>Quản lý thư viện</h1><p>Quản lý sách, tác giả và thể loại</p></header>
+  <main>
+    <p id="status" class="status" role="status"></p>
+    <div class="grid">
+      <div>
+        <section>
+          <h2 id="form-title">Thêm sách</h2>
+          <form id="book-form">
+            <input id="book-id" type="hidden">
+            <label for="title">Tên sách</label><input id="title" required maxlength="200" placeholder="Ví dụ: Spring Boot cơ bản">
+            <label for="price">Giá (VNĐ)</label><input id="price" required type="number" min="0" step="0.01" placeholder="120000">
+            <label for="author">Tác giả</label><select id="author" required></select>
+            <label for="category">Thể loại</label><select id="category" required></select>
+            <div class="actions"><button type="submit">Lưu sách</button><button id="cancel-edit" class="secondary" type="button" hidden>Hủy sửa</button></div>
+          </form>
+        </section>
+        <section>
+          <h2>Thêm dữ liệu</h2>
+          <form id="author-form" class="inline"><label>Tên tác giả<input id="author-name" required maxlength="120" placeholder="Tên tác giả"></label><button type="submit">Thêm</button></form>
+          <form id="category-form" class="inline"><label>Tên thể loại<input id="category-name" required maxlength="80" placeholder="Tên thể loại"></label><button type="submit">Thêm</button></form>
+          <p class="hint">Sau khi thêm, tác giả và thể loại sẽ xuất hiện trong lựa chọn tạo sách.</p>
+        </section>
+      </div>
+      <section>
+        <h2>Danh sách sách</h2>
+        <div class="table-wrap"><table><thead><tr><th>Tên sách</th><th>Giá</th><th>Tác giả</th><th>Thể loại</th><th>Thao tác</th></tr></thead><tbody id="books"></tbody></table></div>
+        <p id="empty" class="empty" hidden>Chưa có sách. Hãy thêm tác giả, thể loại rồi tạo sách đầu tiên.</p>
+      </section>
+    </div>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let authors = [], categories = [], books = [];
+    function message(text, error = false) { const el=$('status'); el.textContent=text; el.className=error?'status error':'status'; }
+    async function request(url, options={}) {
+      const response = await fetch(url, {headers:{'Content-Type':'application/json', ...(options.headers||{})}, ...options});
+      if (!response.ok) { let detail=`Lỗi ${response.status}`; try { const body=await response.json(); detail=Object.values(body).join('; ') || detail; } catch {} throw new Error(detail); }
+      return response.status===204 ? null : response.json();
+    }
+    function fillSelect(id, items, selected) {
+      const select=$(id); select.replaceChildren();
+      if (!items.length) { select.add(new Option('Hãy thêm trước', '')); return; }
+      for (const item of items) { const option=new Option(item.name,item.id); if (String(item.id)===String(selected)) option.selected=true; select.add(option); }
+    }
+    async function loadAll() {
+      [books,authors,categories]=await Promise.all([request('/api/books'),request('/api/authors'),request('/api/categories')]);
+      fillSelect('author',authors,$('author').value); fillSelect('category',categories,$('category').value);
+      const body=$('books'); body.replaceChildren(); $('empty').hidden=books.length>0;
+      for (const book of books) {
+        const row=document.createElement('tr');
+        for (const text of [book.title, new Intl.NumberFormat('vi-VN').format(book.price)+' ₫',book.authorName,book.categoryName]) { const cell=document.createElement('td'); cell.textContent=text; row.append(cell); }
+        const actions=document.createElement('td'), wrap=document.createElement('div'); wrap.className='actions';
+        const edit=document.createElement('button'); edit.type='button'; edit.className='secondary'; edit.textContent='Sửa'; edit.onclick=()=>editBook(book);
+        const del=document.createElement('button'); del.type='button'; del.className='danger'; del.textContent='Xóa'; del.onclick=()=>deleteBook(book);
+        wrap.append(edit,del); actions.append(wrap); row.append(actions); body.append(row);
+      }
+    }
+    function editBook(book) { $('book-id').value=book.id; $('title').value=book.title; $('price').value=book.price; fillSelect('author',authors,book.authorId); fillSelect('category',categories,book.categoryId); $('form-title').textContent='Sửa sách'; $('cancel-edit').hidden=false; window.scrollTo({top:0,behavior:'smooth'}); }
+    function resetForm() { $('book-form').reset(); $('book-id').value=''; $('form-title').textContent='Thêm sách'; $('cancel-edit').hidden=true; fillSelect('author',authors); fillSelect('category',categories); }
+    $('book-form').addEventListener('submit',async event=>{event.preventDefault(); const id=$('book-id').value; const data={title:$('title').value.trim(),price:Number($('price').value),authorId:Number($('author').value),categoryId:Number($('category').value)}; try { await request(id?`/api/books/${id}`:'/api/books',{method:id?'PUT':'POST',body:JSON.stringify(data)}); message(id?'Đã cập nhật sách.':'Đã thêm sách.'); resetForm(); await loadAll(); } catch(e){message(e.message,true);} });
+    $('cancel-edit').onclick=resetForm;
+    $('author-form').addEventListener('submit',async event=>{event.preventDefault(); try { await request('/api/authors',{method:'POST',body:JSON.stringify({name:$('author-name').value.trim()})}); $('author-form').reset(); await loadAll(); message('Đã thêm tác giả.'); } catch(e){message(e.message,true);} });
+    $('category-form').addEventListener('submit',async event=>{event.preventDefault(); try { await request('/api/categories',{method:'POST',body:JSON.stringify({name:$('category-name').value.trim()})}); $('category-form').reset(); await loadAll(); message('Đã thêm thể loại.'); } catch(e){message(e.message,true);} });
+    async function deleteBook(book) { if (!confirm(`Xóa sách “${book.title}”?`)) return; try { await request(`/api/books/${book.id}`,{method:'DELETE'}); message('Đã xóa sách.'); await loadAll(); } catch(e){message(e.message,true);} }
+    loadAll().catch(e=>message(`Không tải được dữ liệu: ${e.message}`,true));
+  </script>
+</body>
+</html>
